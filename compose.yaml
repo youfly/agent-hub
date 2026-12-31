@@ -1,0 +1,35 @@
+services:
+  agent-hub:
+    image: ghcr.io/youfly/agent-hub:latest
+    build: .
+    container_name: agent-hub
+    restart: unless-stopped
+    # Default binds localhost only: expose it through your existing
+    # TLS reverse proxy / Cloudflare Tunnel / tailnet, not bare HTTP.
+    # Set HUB_BIND=0.0.0.0 in .env only if a proxy on another host
+    # must reach it, and firewall the port accordingly.
+    ports:
+      - "${HUB_BIND:-127.0.0.1}:${HUB_PORT:-8787}:8787"
+    environment:
+      HUB_CONFIG: /app/config/identities.json
+    volumes:
+      - ./data:/data
+      # Mount the directory (not the single file) so replacing
+      # identities.json on the host is seen by the running container;
+      # the hub hot-reloads it, no restart needed to add an identity.
+      - ./config:/app/config:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      # entrypoint chowns /data then drops to the app user
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
