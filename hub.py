@@ -158,7 +158,9 @@ def due_msgs(target, now, limit=50):
     return rows
 
 
-CLEANUP_SECS = int(os.environ.get("HUB_CLEANUP_SECS", "600"))
+# Persisted queue: clean SQLite hourly. In-memory queue: every 5 min.
+CLEANUP_SECS = int(os.environ.get(
+    "HUB_CLEANUP_SECS", "3600" if PERSIST else "300"))
 
 
 def cleanup_loop():
@@ -172,7 +174,8 @@ def cleanup_loop():
             with db_lock:
                 if cleanup(time.time()):
                     db.commit()
-                    db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    if PERSIST:
+                        db.execute("PRAGMA wal_checkpoint(PASSIVE)")
                 else:
                     db.rollback()
         except Exception as e:
