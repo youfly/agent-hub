@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Manage config/identities.json without hand-editing.
 
-  python3 hub-id.py ai-agent rn dot   # add hosts (creates file if needed)
-  python3 hub-id.py                   # list current identities
+  python3 hub-id.py ai-agent rn dot      # hosts that talk to muse
+  python3 hub-id.py --to ai-agent rn     # rn talks to ai-agent instead
+  python3 hub-id.py --to muse,ai-agent rn  # rn talks to both
+  python3 hub-id.py                      # list current identities
 
 Each named host gets a fresh token (printed once, save it on that host)
-and can send to muse; muse can send back. Existing identities and their
-tokens are left untouched. The hub hot-reloads the file, no restart.
+and can send to the --to targets (default muse); targets can send back.
+Existing identities and their tokens are left untouched. The hub
+hot-reloads the file, no restart.
 """
 import hashlib
 import json
@@ -40,13 +43,20 @@ def ensure(name):
         }
         print(f"{name}\t{token}   <- new token, save it on {name}")
 
-ensure("muse")
-for name in sys.argv[1:]:
+args = sys.argv[1:]
+targets = ["muse"]
+if args[:1] == ["--to"]:
+    targets = [t for t in args[1].split(",") if t]
+    args = args[2:]
+for target in targets:
+    ensure(target)
+for name in args:
     ensure(name)
-    if "muse" not in ids[name]["can_send_to"]:
-        ids[name]["can_send_to"].append("muse")
-    if name not in ids["muse"]["can_send_to"]:
-        ids["muse"]["can_send_to"].append(name)
+    for target in targets:
+        if target not in ids[name]["can_send_to"]:
+            ids[name]["can_send_to"].append(target)
+        if name not in ids[target]["can_send_to"]:
+            ids[target]["can_send_to"].append(name)
 
 os.makedirs(os.path.dirname(PATH) or ".", exist_ok=True)
 with open(PATH, "w") as f:
