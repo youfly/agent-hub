@@ -153,6 +153,23 @@ def due_msgs(target, now, limit=50):
     return rows
 
 
+def cleanup_loop():
+    """Delete expired messages/replies and old audit rows even when no
+    receiver is connected, so the DB cannot grow without bound."""
+    while True:
+        time.sleep(60)
+        try:
+            with db_lock:
+                cleanup(time.time())
+                db.commit()
+                db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except Exception as e:
+            print(f"cleanup failed: {e}", flush=True)
+
+
+threading.Thread(target=cleanup_loop, daemon=True).start()
+
+
 def event_of(r):
     return {"id": r["id"], "from": r["sender"], "type": r["type"],
             "payload": json.loads(r["payload"]), "created": r["created"],
