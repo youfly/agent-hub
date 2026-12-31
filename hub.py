@@ -33,8 +33,14 @@ HOST = os.environ.get("HUB_HOST", "0.0.0.0")
 PORT = int(os.environ.get("HUB_PORT", "8787"))
 MAX_PAYLOAD = 64 * 1024
 REDELIVER_SECS = 60          # resend unacked msg to a connected receiver
-DEFAULT_TTL = 24 * 3600
-MAX_TTL = 7 * 24 * 3600
+# Deploy-time choices (compose .env):
+#   HUB_PERSIST=0          queue in memory only; hub restart drops it
+#                          (no stale messages, but offline queue is lost)
+#   HUB_DEFAULT_TTL_SECS   message validity when sender sets no ttl_secs
+#   HUB_MAX_TTL_SECS       cap; senders cannot keep messages longer
+PERSIST = os.environ.get("HUB_PERSIST", "1") != "0"
+DEFAULT_TTL = int(os.environ.get("HUB_DEFAULT_TTL_SECS", "900"))
+MAX_TTL = int(os.environ.get("HUB_MAX_TTL_SECS", str(24 * 3600)))
 AUDIT_KEEP = 30 * 24 * 3600
 RATE_PER_MIN = int(os.environ.get("HUB_RATE_PER_MIN", "120"))
 QUEUE_CAP = int(os.environ.get("HUB_QUEUE_CAP", "1000"))
@@ -65,8 +71,10 @@ cond = threading.Condition()
 online = {}                  # identity -> connection id (single active)
 buckets = {}                 # identity -> [tokens, last_refill]
 db_lock = threading.Lock()
-os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
-db = sqlite3.connect(DB_PATH, check_same_thread=False)
+if PERSIST:
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+db = sqlite3.connect(DB_PATH if PERSIST else ":memory:",
+                     check_same_thread=False)
 db.row_factory = sqlite3.Row
 with db_lock:
     db.execute("PRAGMA journal_mode=WAL")
@@ -78,6 +86,8 @@ with db_lock:
     cols = [r[1] for r in db.execute("PRAGMA table_info(msgs)")]
     if "reply_expected" not in cols:
         db.execute("ALTER TABLE msgs ADD COLUMN reply_expected INTEGER DEFAULT 0")
+    if "supersede_key" not in cols:
+        db.execute("ALTER TABLE msgs ADD COLUMN supersede_key TEXT")
     db.execute("""CREATE TABLE IF NOT EXISTS replies(
         msg_id TEXT PRIMARY KEY, replier TEXT, body TEXT,
         created REAL, expires REAL)""")
@@ -174,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, qs = parsed.path, parse_qs(parsed.query)
         if path == "/healthz":
-            return self.reply(200, {"ok": True, "version": VERSION})
+            return self.reply(200, {"ok": True, "version": VERSION,
+                                    "persist": PERSIST,
+                                    "default_ttl_secs": DEFAULT_TTL})
         me = authenticate(self)
         if not me:
             return self.reply(401, {"error": "bad token"})
@@ -244,19 +256,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "payload too large"})
         if not rate_ok(me):
             return self.reply(429, {"error": "rate limited"})
-        ttl = min(max(int(body.get("ttl_secs") or DEFAULT_TTL), 60), MAX_TTL)
+        ttl = min(max(int(body.get("ttl_secs") or DEFAULT_TTL), 5), MAX_TTL)
         msg_id = str(body.get("id") or uuid.uuid4())
+        supersede = str(body["supersede_key"])[:128] \
+            if body.get("supersede_key") else None
         now = time.time()
         with db_lock:
+            if supersede:
+                # State-style event: only the newest queued one matters.
+                old = db.execute(
+                    "SELECT id FROM msgs WHERE sender=? AND target=? "
+                    "AND supersede_key=?", (me, target, supersede)).fetchall()
+                for r in old:
+                    db.execute("UPDATE audit SET state='superseded' "
+                               "WHERE msg_id=?", (r["id"],))
+                db.execute("DELETE FROM msgs WHERE sender=? AND target=? "
+                           "AND supersede_key=?", (me, target, supersede))
             queued = db.execute(
                 "SELECT COUNT(*) c FROM msgs WHERE target=?",
                 (target,)).fetchone()["c"]
             if queued >= QUEUE_CAP:
                 return self.reply(429, {"error": "target queue full"})
             cur = db.execute(
-                "INSERT OR IGNORE INTO msgs VALUES (?,?,?,?,?,?,?,NULL,?)",
+                "INSERT OR IGNORE INTO msgs VALUES (?,?,?,?,?,?,?,NULL,?,?)",
                 (msg_id, me, target, mtype, payload, now, now + ttl,
-                 1 if body.get("reply_expected") else 0))
+                 1 if body.get("reply_expected") else 0, supersede))
             inserted = cur.rowcount > 0
             if inserted:
                 db.execute("INSERT OR IGNORE INTO audit VALUES "
