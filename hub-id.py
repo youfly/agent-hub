@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Manage config/identities.json without hand-editing.
 
-  python3 hub-id.py ai-agent rn dot      # hosts that talk to muse
-  python3 hub-id.py --to ai-agent rn     # rn talks to ai-agent instead
-  python3 hub-id.py --to muse,ai-agent rn  # rn talks to both
-  python3 hub-id.py                      # list current identities
+  python3 hub-id.py --from ai-agent rn --to muse
+  python3 hub-id.py --from rn --to muse ai-agent
+  python3 hub-id.py --from rn muse --to muse rn   # both directions
+  python3 hub-id.py                               # list identities
 
-Each named host gets a fresh token (printed once, save it on that host)
-and can send to the --to targets (default muse); targets can send back.
-Existing identities and their tokens are left untouched. The hub
-hot-reloads the file, no restart.
+--from names may send to --to names. Direction is explicit: for
+two-way traffic put both names on both sides. New identities get a
+fresh token printed once (save it on that host); existing identities
+and tokens are untouched. The hub hot-reloads the file, no restart.
 """
 import hashlib
 import json
@@ -34,6 +34,20 @@ if len(sys.argv) < 2:
     print(__doc__)
     sys.exit(0)
 
+senders, receivers, current = [], [], None
+for arg in sys.argv[1:]:
+    if arg == "--from":
+        current = senders
+    elif arg == "--to":
+        current = receivers
+    elif current is None:
+        sys.exit("usage: hub-id.py --from <senders...> --to <receivers...>")
+    else:
+        current.append(arg)
+if not senders or not receivers:
+    sys.exit("usage: hub-id.py --from <senders...> --to <receivers...>")
+
+
 def ensure(name):
     if name not in ids:
         token = secrets.token_urlsafe(32)
@@ -43,20 +57,13 @@ def ensure(name):
         }
         print(f"{name}\t{token}   <- new token, save it on {name}")
 
-args = sys.argv[1:]
-targets = ["muse"]
-if args[:1] == ["--to"]:
-    targets = [t for t in args[1].split(",") if t]
-    args = args[2:]
-for target in targets:
-    ensure(target)
-for name in args:
+
+for name in senders + receivers:
     ensure(name)
-    for target in targets:
-        if target not in ids[name]["can_send_to"]:
-            ids[name]["can_send_to"].append(target)
-        if name not in ids[target]["can_send_to"]:
-            ids[target]["can_send_to"].append(name)
+for sender in senders:
+    for receiver in receivers:
+        if sender != receiver and receiver not in ids[sender]["can_send_to"]:
+            ids[sender]["can_send_to"].append(receiver)
 
 os.makedirs(os.path.dirname(PATH) or ".", exist_ok=True)
 with open(PATH, "w") as f:
