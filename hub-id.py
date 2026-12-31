@@ -26,7 +26,12 @@ if not os.path.isdir(os.path.dirname(PATH)):
 
 cfg = {"identities": {}}
 if os.path.exists(PATH):
-    cfg = json.load(open(PATH))
+    text = open(PATH).read().strip()
+    if text:
+        try:
+            cfg = json.loads(text)
+        except json.JSONDecodeError:
+            sys.exit(f"{PATH} is not valid JSON; fix or delete it")
 ids = cfg["identities"]
 
 if len(sys.argv) < 2 or sys.argv[1] in ("--help", "-h"):
