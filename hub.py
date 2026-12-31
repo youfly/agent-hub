@@ -126,26 +126,31 @@ def rate_ok(identity):
 
 
 def cleanup(now):
-    """Caller holds db_lock."""
+    """Caller holds db_lock. Returns number of rows removed."""
     expired = db.execute(
         "SELECT id FROM msgs WHERE expires<?", (now,)).fetchall()
     for r in expired:
         db.execute("UPDATE audit SET state='expired' WHERE msg_id=? "
                    "AND state='queued'", (r["id"],))
-    db.execute("DELETE FROM msgs WHERE expires<?", (now,))
-    db.execute("DELETE FROM replies WHERE expires<?", (now,))
-    db.execute("DELETE FROM audit WHERE created<?", (now - AUDIT_KEEP,))
+    removed = len(expired)
+    removed += db.execute(
+        "DELETE FROM msgs WHERE expires<?", (now,)).rowcount
+    removed += db.execute(
+        "DELETE FROM replies WHERE expires<?", (now,)).rowcount
+    removed += db.execute(
+        "DELETE FROM audit WHERE created<?", (now - AUDIT_KEEP,)).rowcount
+    return removed
 
 
 def due_msgs(target, now, limit=50):
-    """Caller holds db_lock. Returns unacked msgs due for (re)delivery
-    and marks them delivered now."""
-    cleanup(now)
+    """Caller holds db_lock. Returns unacked, unexpired msgs due for
+    (re)delivery and marks them delivered now. Expired rows are left
+    for the periodic cleanup; they are never delivered."""
     rows = db.execute(
-        """SELECT * FROM msgs WHERE target=? AND
+        """SELECT * FROM msgs WHERE target=? AND expires>? AND
            (last_delivered IS NULL OR last_delivered<?)
            ORDER BY created LIMIT ?""",
-        (target, now - REDELIVER_SECS, limit)).fetchall()
+        (target, now, now - REDELIVER_SECS, limit)).fetchall()
     for r in rows:
         db.execute("UPDATE msgs SET last_delivered=? WHERE id=?",
                    (now, r["id"]))
@@ -153,16 +158,23 @@ def due_msgs(target, now, limit=50):
     return rows
 
 
+CLEANUP_SECS = int(os.environ.get("HUB_CLEANUP_SECS", "600"))
+
+
 def cleanup_loop():
-    """Delete expired messages/replies and old audit rows even when no
-    receiver is connected, so the DB cannot grow without bound."""
+    """Periodically delete expired messages/replies and old audit rows
+    so the DB cannot grow without bound. This is row deletion, not
+    VACUUM; delivery already filters expired rows out, so a slow
+    cadence is fine and only writes when something was removed."""
     while True:
-        time.sleep(60)
+        time.sleep(CLEANUP_SECS)
         try:
             with db_lock:
-                cleanup(time.time())
-                db.commit()
-                db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                if cleanup(time.time()):
+                    db.commit()
+                    db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                else:
+                    db.rollback()
         except Exception as e:
             print(f"cleanup failed: {e}", flush=True)
 
