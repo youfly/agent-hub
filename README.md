@@ -54,13 +54,15 @@ adb-watch 脚本 ─POST /send──┤
 mkdir -p agent-hub/config agent-hub/data && cd agent-hub
 curl -fsSL https://raw.githubusercontent.com/youfly/agent-hub/main/compose.yaml -o compose.yaml
 curl -fsSL https://raw.githubusercontent.com/youfly/agent-hub/main/hub-id.py -o hub-id.py
-python3 hub-id.py ai-agent        # 生成身份，token 只打印一次
+python3 hub-id.py --from ai-agent --to muse   # 生成身份，token 只打印一次
+python3 hub-id.py --from muse --to ai-agent   # 反方向也要发就再加这条
 docker compose pull && docker compose up -d   # 镜像 ghcr.io/youfly/agent-hub
 curl http://127.0.0.1:8787/healthz
 ```
 
 把打印出的每个 token 存到对应主机的 token 文件（`chmod 600`），
-不要留在 VPS 上。以后加主机再跑 `python3 hub-id.py <机器名>`，
+不要留在 VPS 上。以后加主机再跑
+`python3 hub-id.py --from <发送方...> --to <接收方...>`，
 已有 token 不受影响，hub 热重载不用重启；不带参数运行列出现有身份。
 需要自定义发送关系时才用 `make-config.py`。
 
