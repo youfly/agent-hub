@@ -4,7 +4,8 @@
   python3 hub-id.py --from ai-agent rn --to muse
   python3 hub-id.py --from rn --to muse ai-agent
   python3 hub-id.py --from rn muse --to muse rn   # both directions
-  python3 hub-id.py                               # list identities
+  python3 hub-id.py --list                        # list identities
+  python3 hub-id.py                               # this help
 
 --from names may send to --to names. Direction is explicit: for
 two-way traffic put both names on both sides. New identities get a
@@ -27,11 +28,13 @@ if os.path.exists(PATH):
     cfg = json.load(open(PATH))
 ids = cfg["identities"]
 
-if len(sys.argv) < 2:
+if len(sys.argv) < 2 or sys.argv[1] in ("--help", "-h"):
+    print(__doc__)
+    sys.exit(0)
+if sys.argv[1] == "--list":
     print("identities:", ", ".join(sorted(ids)) or "(none)")
     for name in sorted(ids):
         print(f"  {name} -> {', '.join(ids[name]['can_send_to']) or '-'}")
-    print(__doc__)
     sys.exit(0)
 
 senders, receivers, current = [], [], None
