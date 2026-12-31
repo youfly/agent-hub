@@ -5,6 +5,7 @@
   python3 hub-id.py --from rn --to muse ai-agent
   python3 hub-id.py --from rn muse --to muse rn   # both directions
   python3 hub-id.py --list                        # list identities
+  python3 hub-id.py --rotate rn                   # new token for rn
   python3 hub-id.py                               # this help
 
 --from names may send to --to names. Direction is explicit: for
@@ -35,6 +36,18 @@ if sys.argv[1] == "--list":
     print("identities:", ", ".join(sorted(ids)) or "(none)")
     for name in sorted(ids):
         print(f"  {name} -> {', '.join(ids[name]['can_send_to']) or '-'}")
+    sys.exit(0)
+
+if sys.argv[1] == "--rotate":
+    for name in sys.argv[2:]:
+        token = secrets.token_urlsafe(32)
+        entry = ids.setdefault(name, {"can_send_to": []})
+        entry["token_sha256"] = hashlib.sha256(token.encode()).hexdigest()
+        print(f"{name}\t{token}   <- new token, save it on {name}")
+    os.makedirs(os.path.dirname(PATH) or ".", exist_ok=True)
+    with open(PATH, "w") as f:
+        json.dump(cfg, f, indent=2)
+    print(f"wrote {PATH}: {', '.join(sorted(ids))}")
     sys.exit(0)
 
 senders, receivers, current = [], [], None
