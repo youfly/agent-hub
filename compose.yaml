@@ -12,6 +12,13 @@ services:
       - "${HUB_BIND:-127.0.0.1}:${HUB_PORT:-8787}:8787"
     environment:
       HUB_CONFIG: /app/config/identities.json
+      # Deploy-time choices (set in .env):
+      #   HUB_PERSIST=0         queue in memory only, restart drops it
+      #   HUB_DEFAULT_TTL_SECS  message validity if sender sets none
+      #   HUB_MAX_TTL_SECS      cap on sender-chosen validity
+      HUB_PERSIST: "${HUB_PERSIST:-1}"
+      HUB_DEFAULT_TTL_SECS: "${HUB_DEFAULT_TTL_SECS:-900}"
+      HUB_MAX_TTL_SECS: "${HUB_MAX_TTL_SECS:-86400}"
     volumes:
       - ./data:/data
       # Mount the directory (not the single file) so replacing
