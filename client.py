@@ -22,6 +22,7 @@ def http(hub, token, path, body=None, timeout=30):
         hub.rstrip("/") + path,
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}",
+                 "User-Agent": "agent-hub/0.2",
                  "Content-Type": "application/json"},
         method="POST" if body is not None else "GET")
     return urllib.request.urlopen(req, timeout=timeout)
