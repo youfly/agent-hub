@@ -32,6 +32,7 @@ if args.ttl_secs:
 req = urllib.request.Request(
     args.hub.rstrip("/") + "/send", data=json.dumps(body).encode(),
     headers={"Authorization": "Bearer " + open(args.token_file).read().strip(),
+                 "User-Agent": "agent-hub/0.2",
              "Content-Type": "application/json"}, method="POST")
 token = open(args.token_file).read().strip()
 try:
@@ -49,7 +50,8 @@ if args.wait:
         poll = max(1, min(25, int(deadline - time.time())))
         wait_req = urllib.request.Request(
             f"{args.hub.rstrip('/')}/wait?id={result['id']}&timeout={poll}",
-            headers={"Authorization": f"Bearer {token}"})
+            headers={"Authorization": f"Bearer {token}",
+                           "User-Agent": "agent-hub/0.2"})
         with urllib.request.urlopen(wait_req, timeout=35) as r:
             reply = json.loads(r.read())
         if reply.get("replied"):
