@@ -17,6 +17,9 @@ import time
 import urllib.request
 
 
+_opener = None
+
+
 def http(hub, token, path, body=None, timeout=30):
     req = urllib.request.Request(
         hub.rstrip("/") + path,
@@ -25,18 +28,45 @@ def http(hub, token, path, body=None, timeout=30):
                  "User-Agent": "agent-hub/0.2",
                  "Content-Type": "application/json"},
         method="POST" if body is not None else "GET")
+    if _opener is not None:
+        return _opener.open(req, timeout=timeout)
     return urllib.request.urlopen(req, timeout=timeout)
+
+
+def setup_resolve(hub):
+    """AGENT_HUB_RESOLVE_IP: connect to this IP for the hub host
+    (TLS SNI/cert still use the hostname) and bypass proxy env.
+    For hosts whose DNS/proxy breaks the hub domain."""
+    global _opener
+    ip = os.environ.get("AGENT_HUB_RESOLVE_IP")
+    if not ip:
+        return
+    import socket
+    from urllib.parse import urlparse
+    host = urlparse(hub).hostname
+    real = socket.getaddrinfo
+
+    def patched(h, port, *a, **kw):
+        if h == host:
+            return real(ip, port, *a, **kw)
+        return real(h, port, *a, **kw)
+
+    socket.getaddrinfo = patched
+    _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hub", required=True, help="https://hub.example.com")
-    ap.add_argument("--token-file", required=True)
+    ap.add_argument("--token-file",
+                    help="or set AGENT_HUB_TOKEN env")
     ap.add_argument("--inbox", required=True, help="path to inbox.jsonl")
     ap.add_argument("--handler", help="command run per message, JSON on stdin")
     ap.add_argument("--handler-timeout", type=int, default=120)
     args = ap.parse_args()
-    token = open(args.token_file).read().strip()
+    token = (open(args.token_file).read().strip() if args.token_file
+             else os.environ["AGENT_HUB_TOKEN"])
+    setup_resolve(args.hub)
     os.makedirs(os.path.dirname(os.path.abspath(args.inbox)), exist_ok=True)
     seen_path = args.inbox + ".seen"
     seen = set()
